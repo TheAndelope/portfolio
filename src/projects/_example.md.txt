@@ -1,0 +1,54 @@
+HOW PROJECT WRITE-UPS WORK
+==========================
+
+(This file ends in .txt so it is ignored. Copy it to <slug>.md to start one.)
+
+Name the file after the project title in src/data/projects.ts, lowercased
+with dashes:
+
+  "trivialguessr"            ->  src/projects/trivialguessr.md
+  "a slower speed of light"  ->  src/projects/a-slower-speed-of-light.md
+  "hush."                    ->  src/projects/hush.md
+  "neo developer league"     ->  src/projects/neo-developer-league.md
+
+If you would rather use a different filename, add `doc: 'whatever'` to the
+project entry in src/data/projects.ts.
+
+A project with no .md file keeps showing its one-line `description` /
+`tagline`, exactly like before — so you can add these one at a time.
+
+WHAT YOU CAN WRITE
+------------------
+
+  # Heading            (## and ### go smaller)
+  Normal paragraphs, with **bold**, *italic*, `inline code`, and
+  [links](https://example.com).
+
+  - bullet lists
+  - like this
+
+  1. numbered lists
+  2. like this
+
+  ```
+  fenced code blocks
+  ```
+
+  ---                  (a horizontal rule)
+
+  <!-- HTML comments are stripped and never rendered -->
+
+IMAGES
+------
+
+Put images in this folder (or a subfolder) and reference them by name:
+
+  ![what the caption says](architecture.png)
+  ![a shot from the demo](shots/demo-01.jpg)
+
+Absolute paths out of /public work too:
+
+  ![the poster](/images/poster.pdf.png)
+
+The caption text is used as the alt text and printed under the image.
+Images are preloaded before the window opens, so they never pop in.

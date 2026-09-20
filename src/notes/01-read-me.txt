@@ -1,0 +1,48 @@
+notes
+=====
+
+a little file directory. double-click a folder to go in, double-click
+a document to open it.
+
+"All Posts" at the top is the blog index -- everything from every
+folder, newest first. the other folders are just for organising.
+
+what lives where
+----------------
+
+everything here is a real file in src/notes/ in the repo. drop a new
+one in and it shows up -- no list to update, no config to touch.
+
+the extension decides which program opens it, same as a real desktop:
+
+  something.txt   ->  opens in notepad, shown exactly as typed
+  something.md    ->  shows as something.doc, opens in wordpad with
+                      headings, lists and images rendered
+
+so this file is a .txt because it wants to look like this, and a
+longer piece would be a .md.
+
+  src/notes/
+    01-read-me.txt         ->  read-me.txt
+    02-now.txt             ->  now.txt
+    writing/               ->  a folder
+      how-this-site-works.md  ->  how-this-site-works.doc
+    photos/
+      hello-world.svg      ->  opens in the image viewer
+
+the number prefix (01-, 02-, ...) only controls the order things are
+listed in and gets stripped from the name you see -- and from the url.
+
+dates
+-----
+
+created and modified dates come from the repo's git history. nothing
+to fill in by hand.
+
+links
+-----
+
+every document has its own url, so they can be shared. use
+File > Copy Link in notepad or wordpad to grab one.
+
+-- andy

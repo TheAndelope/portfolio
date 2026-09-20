@@ -1,7 +1,10 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { Window } from 'react-windows-xp';
 import { Project } from '../types';
+import { projectCategories } from '../data/projects';
 import { useWindowBounds } from '../hooks/useWindowBounds';
+
+const ALL_TAB = 'all';
 
 interface ProjectsWindowProps {
   projects: Project[];
@@ -23,7 +26,7 @@ const RESIZE_HANDLES: { dir: string; style: React.CSSProperties }[] = [
   { dir: 'nw', style: { top: -3, left: -3, width: 8, height: 8, cursor: 'nw-resize' } },
 ];
 
-const ProjectTile: React.FC<{ project: Project; onClick: () => void; onVideoLoad?: () => void }> = ({ project, onClick, onVideoLoad }) => {
+const ProjectTile: React.FC<{ project: Project; onClick: () => void }> = ({ project, onClick }) => {
   const videoRef = useRef<HTMLVideoElement>(null);
   const wrapperRef = useRef<HTMLDivElement>(null);
 
@@ -64,7 +67,6 @@ const ProjectTile: React.FC<{ project: Project; onClick: () => void; onVideoLoad
           muted
           loop
           playsInline
-          onCanPlayThrough={onVideoLoad}
           style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
         />
       ) : project.image ? (
@@ -172,26 +174,32 @@ export const ProjectsWindow: React.FC<ProjectsWindowProps> = ({ projects, onClos
   const wrapperRef = useRef<HTMLDivElement>(null);
   const [isMaximized, setIsMaximized] = useState(false);
 
-  // Loading state: count how many videos have fired canPlayThrough
-  const totalVideos = projects.filter(p => p.video).length;
-  const [, setLoadedCount] = useState(0);
-  const [isLoading, setIsLoading] = useState(totalVideos > 0);
-  const loadedCountRef = useRef(0);
+  // Category tabs. Media is preloaded before this window mounts (see
+  // withBusyCursor in Portfolio.tsx), so there's no in-window loading state.
+  const [activeCategory, setActiveCategory] = useState<string>(ALL_TAB);
 
-  useEffect(() => {
-    if (totalVideos === 0) return;
-    // Timeout fallback: hide spinner after 5s regardless
-    const timeout = setTimeout(() => setIsLoading(false), 5000);
-    return () => clearTimeout(timeout);
-  }, [totalVideos]);
-
-  const handleVideoLoad = useCallback(() => {
-    loadedCountRef.current += 1;
-    setLoadedCount(loadedCountRef.current);
-    if (loadedCountRef.current >= totalVideos) {
-      setIsLoading(false);
+  const tabs = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const project of projects) {
+      for (const id of project.categories ?? []) {
+        counts.set(id, (counts.get(id) ?? 0) + 1);
+      }
     }
-  }, [totalVideos]);
+    return [
+      { id: ALL_TAB, label: ALL_TAB, count: projects.length },
+      // Only surface categories that actually have something in them.
+      ...projectCategories
+        .filter(category => (counts.get(category.id) ?? 0) > 0)
+        .map(category => ({ ...category, count: counts.get(category.id) ?? 0 })),
+    ];
+  }, [projects]);
+
+  const visibleProjects = useMemo(
+    () => activeCategory === ALL_TAB
+      ? projects
+      : projects.filter(project => project.categories?.includes(activeCategory)),
+    [projects, activeCategory],
+  );
 
   const { bounds, isDragging, startResize } = useWindowBounds(
     wrapperRef as React.RefObject<HTMLElement | null>,
@@ -250,40 +258,41 @@ export const ProjectsWindow: React.FC<ProjectsWindowProps> = ({ projects, onClos
         onMaximize={() => setIsMaximized(m => !m)}
         style={{ width: '100%', height: '100%', boxSizing: 'border-box' }}
       >
+        <div className="xp-tabs" role="tablist" aria-label="project categories">
+          {tabs.map(tab => (
+            <button
+              key={tab.id}
+              role="tab"
+              type="button"
+              aria-selected={activeCategory === tab.id}
+              className={`xp-tab${activeCategory === tab.id ? ' xp-tab-active' : ''}`}
+              onClick={() => setActiveCategory(tab.id)}
+            >
+              {tab.label}
+              <span className="xp-tab-count">{tab.count}</span>
+            </button>
+          ))}
+        </div>
+
         <div
           className="project-tile-scroll"
           style={{ flex: 1, minHeight: 0, overflowY: 'auto', boxSizing: 'border-box', position: 'relative' }}
         >
-          {isLoading && (
-            <div
-              style={{
-                position: 'absolute',
-                inset: 0,
-                display: 'flex',
-                flexDirection: 'column',
-                alignItems: 'center',
-                justifyContent: 'center',
-                background: 'rgba(236,233,216,0.85)',
-                zIndex: 10,
-              }}
-            >
-              <div
-                style={{
-                  width: 32,
-                  height: 32,
-                  border: '4px solid #d0e4f8',
-                  borderTopColor: '#1e6dc0',
-                  borderRadius: '50%',
-                  animation: 'xpSpin 0.75s linear infinite',
-                }}
-              />
+          {visibleProjects.length === 0 ? (
+            <div style={{ padding: 24, fontSize: 13, color: '#666', textAlign: 'center' }}>
+              nothing here yet.
+            </div>
+          ) : (
+            <div className="project-tile-grid">
+              {visibleProjects.map(project => (
+                <ProjectTile
+                  key={project.title}
+                  project={project}
+                  onClick={() => onProjectClick?.(project)}
+                />
+              ))}
             </div>
           )}
-          <div className="project-tile-grid">
-            {projects.map((project, i) => (
-              <ProjectTile key={i} project={project} onClick={() => onProjectClick?.(project)} onVideoLoad={handleVideoLoad} />
-            ))}
-          </div>
         </div>
       </Window>
 

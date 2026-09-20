@@ -1,8 +1,10 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { Window } from 'react-windows-xp';
 import { useDraggable } from '../hooks/useDraggable';
 import { useWindowBounds } from '../hooks/useWindowBounds';
 import { Project } from '../types';
+import { Markdown } from './Markdown';
+import { getProjectDoc, resolveProjectAsset } from '../utils/projectDocs';
 
 interface ProjectModalProps {
   project: Project;
@@ -24,6 +26,13 @@ const RESIZE_HANDLES: { dir: string; style: React.CSSProperties }[] = [
 ];
 
 export const ProjectModal: React.FC<ProjectModalProps> = ({ project, onClose, zIndex, onFocus, closeRequest }) => {
+  // Long-form write-up from src/projects/<slug>.md, if there is one.
+  const doc = useMemo(() => getProjectDoc(project), [project]);
+  const resolveImage = useCallback(
+    (src: string) => resolveProjectAsset(src, doc?.dirSegments ?? []),
+    [doc],
+  );
+
   // Mirror XPWindow: useDraggable disabled (no-match), useWindowBounds handles drag+resize
   const [wrapperRef] = useDraggable<HTMLDivElement>({ handleSelector: '__no_match__' });
 
@@ -150,10 +159,14 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({ project, onClose, zI
             <p style={{ fontSize: 13, color: '#888', marginBottom: 10, fontFamily: "'Pixelated MS Sans Serif', Arial", fontStyle: 'italic' }}>
               {project.tagline}
             </p>
-            {(project.description || project.tagline) && (
-              <p style={{ fontSize: 13, color: '#444', marginBottom: 12, fontFamily: "'Pixelated MS Sans Serif', Arial" }}>
-                {project.description ?? project.tagline}
-              </p>
+            {doc ? (
+              <Markdown source={doc.content} resolveImage={resolveImage} />
+            ) : (
+              (project.description || project.tagline) && (
+                <p style={{ fontSize: 13, color: '#444', marginBottom: 12, fontFamily: "'Pixelated MS Sans Serif', Arial" }}>
+                  {project.description ?? project.tagline}
+                </p>
+              )
             )}
 
             {project.technologies && (

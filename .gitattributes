@@ -1,2 +1,5 @@
 # Auto detect text files and perform LF normalization
 * text=auto
+
+# Regenerated on every build by plugins/note-dates.ts — collapse it in reviews
+src/generated/*.json linguist-generated=true

@@ -1,0 +1,17 @@
+now
+===
+
+what i'm up to, updated whenever i remember to.
+
+- grinding kaggle + rl competitions
+- reading through a computer architecture textbook for fun
+- messing with an fpga on my desk
+- cooking a lot (currently on a braising kick)
+
+things i want to build next:
+
+  [ ] a tiny risc-v core on the fpga
+  [ ] something with diffusion models
+  [ ] a better version of this site's file explorer
+
+last updated: september 2026

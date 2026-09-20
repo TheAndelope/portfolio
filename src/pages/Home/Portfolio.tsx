@@ -1,4 +1,5 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { Project } from '../../types';
 import { portfolioData } from '../../data/portfolio';
 import { projectsData } from '../../data/projects';
@@ -9,7 +10,33 @@ import { MenuButton } from '../../components/MenuButton';
 import { ProjectsWindow } from '../../components/ProjectsWindow';
 import { ProjectModal } from '../../components/ProjectModal';
 import { XPWindow } from '../../components/XPWindow';
+import { FileExplorerWindow } from '../../components/FileExplorerWindow';
+import { NotepadWindow } from '../../components/NotepadWindow';
+import { ImageViewerWindow } from '../../components/ImageViewerWindow';
+import { VisitorStatsPanel } from '../../components/VisitorStats';
+import { SiteFooter } from '../../components/SiteFooter';
+import { PrivacyWindow } from '../../components/PrivacyWindow';
+import { WordPadWindow } from '../../components/WordPadWindow';
+import {
+  NoteFile,
+  NOTES_ROOT,
+  allNoteImageUrls,
+  findByUrlPath,
+  findFolder,
+} from '../../utils/notesFs';
+import { projectUrlPath } from '../../utils/noteMeta';
+import { slugify } from '../../utils/assetMap';
+import { preloadMedia, withBusyCursor } from '../../utils/preload';
+import { projectDocImageUrls } from '../../utils/projectDocs';
+import { useDocumentMeta } from '../../hooks/useDocumentMeta';
 import '../../styles/globals.css';
+import '../../styles/components.css';
+
+/** Per-window size overrides for the simple menu sub-windows. */
+const SUB_WINDOW_SIZES: Record<string, { width: string; maxHeight: string }> = {
+  stats: { width: 'clamp(300px, 46vw, 560px)', maxHeight: 'clamp(240px, 70vh, 600px)' },
+};
+const DEFAULT_SUB_WINDOW_SIZE = { width: 'clamp(280px, 38vw, 440px)', maxHeight: 'clamp(180px, 50vh, 400px)' };
 
 const Toolbar: React.FC<{ onMinesweeper: () => void; onShuffle: () => void }> = ({ onShuffle //onMinesweeper
   }) => (
@@ -44,14 +71,54 @@ const Portfolio: React.FC = () => {
   const [projectsCloseReq, setProjectsCloseReq] = useState(0);
   const [openProjects, setOpenProjects] = useState<Project[]>([]);
   const [projectCloseReqs, setProjectCloseReqs] = useState<Record<string, number>>({});
+  const [notesOpen, setNotesOpen] = useState(false);
+  const [openNotes, setOpenNotes] = useState<NoteFile[]>([]);
+  const [explorerPath, setExplorerPath] = useState<string>(NOTES_ROOT);
+  const [privacyOpen, setPrivacyOpen] = useState(false);
 
-  const openProject = (project: Project) => {
+  // Media only needs warming once per session. 'warming' guards against a
+  // second click while the first preload is still running.
+  const projectsWarmedRef = useRef<'cold' | 'warming' | 'warm'>('cold');
+  const notesWarmedRef = useRef<'cold' | 'warming' | 'warm'>('cold');
+  const warmedDocsRef = useRef(new Set<string>());
+  const warmingDocsRef = useRef(new Set<string>());
+
+  // ── URL <-> window-state sync ──────────────────────────────────────────────
+  // Both effects gate on syncedUrlRef, and the state->URL effect writes it
+  // synchronously before navigating, so the URL->state effect short-circuits
+  // when that location lands. That single shared ref is the whole
+  // loop-avoidance story — no flags, no timers. It must be a ref: state would
+  // schedule another render and reopen the race.
+  const location = useLocation();
+  const routerNavigate = useNavigate();
+  const syncedUrlRef = useRef<string | null>(null);
+  const hydratedRef = useRef(false);
+  /** How the next URL write should affect browser history. */
+  const navIntentRef = useRef<'push' | 'replace'>('replace');
+
+  const showProject = (project: Project) => {
     setOpenProjects(prev => {
       const without = prev.filter(p => p.title !== project.title);
       return [...without, project];
     });
     bringToFront(`project-${project.title}`);
     setProjectCloseReqs(prev => ({ ...prev, [project.title]: 0 }));
+  };
+
+  /**
+   * Same deal as the projects grid: warm the write-up's images behind the busy
+   * cursor so the window opens complete instead of popping images in.
+   */
+  const openProject = async (project: Project) => {
+    const images = projectDocImageUrls(project);
+    if (images.length > 0 && !warmedDocsRef.current.has(project.title)) {
+      if (warmingDocsRef.current.has(project.title)) return;
+      warmingDocsRef.current.add(project.title);
+      await withBusyCursor(() => preloadMedia({ images }));
+      warmingDocsRef.current.delete(project.title);
+      warmedDocsRef.current.add(project.title);
+    }
+    showProject(project);
   };
 
   const closeProject = (project: Project) => {
@@ -66,6 +133,39 @@ const Portfolio: React.FC = () => {
     });
     bringToFront(`project-${project.title}`);
   };
+
+  const openNoteFile = (file: NoteFile, options?: { push?: boolean }) => {
+    if (options?.push !== false) navIntentRef.current = 'push';
+    setOpenNotes(prev => (prev.some(f => f.path === file.path) ? prev : [...prev, file]));
+    bringToFront(`note-${file.path}`);
+  };
+
+  const closeNoteFile = (file: NoteFile) => {
+    // Closing a window is NOT navigation, so this deliberately never touches
+    // browser history. Effect 2 will replace the URL from whatever windows are
+    // left, which is the Explorer at its current folder.
+    //
+    // This used to call navigate(-1) to keep the Back button lively, and that
+    // was wrong: the previous history entry records where things were when it
+    // was written, not where they are now. Move the Explorer after opening a
+    // document and that entry is already stale, so closing the document yanked
+    // the Explorer back to the old folder. No desktop behaves that way — the
+    // URL follows the windows, never the reverse.
+    setOpenNotes(prev => prev.filter(f => f.path !== file.path));
+    setGlobalZOrder(prev => prev.filter(id => id !== `note-${file.path}`));
+  };
+
+  const closeNotesWindow = useCallback(() => {
+    // Push so Back reopens the explorer, mirroring how opening it pushed.
+    navIntentRef.current = 'push';
+    setNotesOpen(false);
+    setGlobalZOrder(prev => prev.filter(w => w !== 'notes'));
+  }, []);
+
+  const closePrivacyWindow = useCallback(() => {
+    setPrivacyOpen(false);
+    setGlobalZOrder(prev => prev.filter(w => w !== 'privacy'));
+  }, []);
 
   const closeProjectsWindow = useCallback(() => {
     setProjectsWindowOpen(false);
@@ -120,8 +220,16 @@ const Portfolio: React.FC = () => {
         const title = id.slice('project-'.length);
         const project = openProjects.find(p => p.title === title);
         if (project) { requestCloseProject(project); return; }
+      } else if (id.startsWith('note-')) {
+        const path = id.slice('note-'.length);
+        const note = openNotes.find(f => f.path === path);
+        if (note) { closeNoteFile(note); return; }
       } else if (id === 'projects' && projectsWindowOpen) {
         setProjectsCloseReq(r => r + 1); return;
+      } else if (id === 'notes' && notesOpen) {
+        closeNotesWindow(); return;
+      } else if (id === 'privacy' && privacyOpen) {
+        closePrivacyWindow(); return;
       } else if (subWindows.some(w => w.id === id)) {
         closeSubWindow(id); return;
       } else if (id === 'main' && includingMain && !isMobile) {
@@ -138,7 +246,7 @@ const Portfolio: React.FC = () => {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [globalZOrder, subWindows, projectsWindowOpen, openProjects]);
+  }, [globalZOrder, subWindows, projectsWindowOpen, openProjects, notesOpen, openNotes, privacyOpen]);
 
   useEffect(() => {
     const shuffled = [...imagesData].sort(() => Math.random() - 0.5);
@@ -159,16 +267,152 @@ const Portfolio: React.FC = () => {
     setGlobalZOrder(prev => prev.filter(id => id !== `floating-${index}`));
   };
 
-  const handleMenuClick = (id: string) => {
-    if (id === 'projects') {
+  /**
+   * Opening a media-heavy window shows the OS busy cursor and waits for the
+   * assets to warm up, then opens an already-populated window — no in-window
+   * loading screen.
+   */
+  const openProjectsWindow = async (options?: { warm?: boolean }) => {
+    if (projectsWindowOpen) { bringToFront('projects'); return; }
+    if (options?.warm === false) {
+      navIntentRef.current = 'push';
       setProjectsWindowOpen(true);
       setGlobalZOrder(prev => [...prev.filter(w => w !== 'projects'), 'projects']);
+      return;
+    }
+    if (projectsWarmedRef.current === 'warming') return;
+    if (projectsWarmedRef.current === 'cold') {
+      projectsWarmedRef.current = 'warming';
+      await withBusyCursor(() =>
+        preloadMedia({
+          videos: projects.map(p => p.video).filter((src): src is string => !!src),
+          images: projects.map(p => p.image).filter((src): src is string => !!src),
+        }),
+      );
+      projectsWarmedRef.current = 'warm';
+    }
+    setProjectsWindowOpen(true);
+    setGlobalZOrder(prev => [...prev.filter(w => w !== 'projects'), 'projects']);
+  };
+
+  /**
+   * `warm: false` is used when hydrating from a URL — a wait cursor during the
+   * first paint of a shared link reads as a broken page. It also means we never
+   * take the early-return path, which is what used to make deep links silently
+   * fail to open the window under StrictMode's double-invoked effects.
+   */
+  const openNotesWindow = async (options?: { warm?: boolean }) => {
+    if (notesOpen) { bringToFront('notes'); return; }
+    if ((options?.warm ?? true) && notesWarmedRef.current === 'cold') {
+      notesWarmedRef.current = 'warming';
+      await withBusyCursor(() => preloadMedia({ images: allNoteImageUrls() }));
+      notesWarmedRef.current = 'warm';
+    }
+    navIntentRef.current = 'push';
+    setNotesOpen(true);
+    setGlobalZOrder(prev => [...prev.filter(w => w !== 'notes'), 'notes']);
+  };
+
+  /**
+   * The URL reflects the topmost *addressable* window. globalZOrder already
+   * tracks exactly that, so notes and projects need no separate machinery.
+   * Returns null when nothing addressable is open.
+   */
+  const urlForState = useCallback((): string | null => {
+    for (let i = globalZOrder.length - 1; i >= 0; i--) {
+      const id = globalZOrder[i];
+      if (id.startsWith('note-')) {
+        const file = openNotes.find(f => `note-${f.path}` === id);
+        // Always the file's own canonical URL — never the explorer's current
+        // folder plus the slug, which would be wrong inside "All Posts".
+        if (file) return file.urlPath;
+      } else if (id.startsWith('project-')) {
+        const project = openProjects.find(p => `project-${p.title}` === id);
+        if (project) return projectUrlPath(project.title);
+      } else if (id === 'notes' && notesOpen) {
+        return findFolder(explorerPath)?.urlPath ?? '/notes';
+      } else if (id === 'projects' && projectsWindowOpen) {
+        return '/projects';
+      }
+    }
+    return null;
+  }, [globalZOrder, openNotes, openProjects, notesOpen, projectsWindowOpen, explorerPath]);
+
+  // ── Effect 1: URL -> window state ──────────────────────────────────────────
+  // Additive only: it opens and focuses, never closes. The URL has one slot but
+  // several windows can be open, so closing is driven by the UI, not the path.
+  useEffect(() => {
+    const pathname = location.pathname;
+    if (pathname === syncedUrlRef.current) return;
+    syncedUrlRef.current = pathname;
+
+    const isHydration = !hydratedRef.current;
+    hydratedRef.current = true;
+    const warm = !isHydration;
+
+    const notesMatch = findByUrlPath(pathname);
+    if (notesMatch) {
+      setExplorerPath(notesMatch.folder.path);
+      void openNotesWindow({ warm });
+      if (notesMatch.file) openNoteFile(notesMatch.file, { push: false });
+      return;
+    }
+
+    const projectSlug = /^\/projects\/([^/]+)\/?$/.exec(pathname)?.[1];
+    if (projectSlug) {
+      const project = projects.find(p => slugify(p.title) === projectSlug.toLowerCase());
+      if (project) {
+        void openProjectsWindow({ warm });
+        if (warm) void openProject(project);
+        else showProject(project);
+        return;
+      }
+    }
+    if (/^\/projects\/?$/.test(pathname)) void openProjectsWindow({ warm });
+    // Only the path drives this; the handlers it calls are stable enough in
+    // practice and re-running on every render would fight effect 2.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [location.pathname]);
+
+  // ── Effect 2: window state -> URL ──────────────────────────────────────────
+  useEffect(() => {
+    const desired = urlForState();
+    const current = location.pathname;
+    // Nothing addressable is open. Only rewrite to "/" if we're leaving an
+    // addressable path, so unrelated URLs (e.g. /Home) are left alone.
+    const target = desired ?? (/^\/(notes|projects)(\/|$)/.test(current) ? '/' : null);
+    if (target === null || target === syncedUrlRef.current || target === current) return;
+
+    const intent = navIntentRef.current;
+    navIntentRef.current = 'replace';
+    // Written before navigating so effect 1 short-circuits when this lands.
+    syncedUrlRef.current = target;
+    routerNavigate(target, { replace: intent === 'replace' });
+  }, [urlForState, location.pathname, routerNavigate]);
+
+  const topNote = useMemo(() => {
+    for (let i = globalZOrder.length - 1; i >= 0; i--) {
+      const file = openNotes.find(f => `note-${f.path}` === globalZOrder[i]);
+      if (file) return file;
+    }
+    return null;
+  }, [globalZOrder, openNotes]);
+
+  useDocumentMeta(topNote?.title ?? null, topNote?.description ?? null, location.pathname);
+
+  const handleMenuClick = (id: string) => {
+    if (id === 'projects') {
+      void openProjectsWindow();
+    } else if (id === 'notes') {
+      void openNotesWindow();
     } else {
       openSubWindow(id);
     }
   };
 
   const getWindowContent = (menuId: string) => {
+    if (menuId === 'stats') return <VisitorStatsPanel />;
+
     const item = portfolioData.menuItems.find(m => m.id === menuId);
     if (!item) return null;
 
@@ -342,10 +586,10 @@ const Portfolio: React.FC = () => {
             position: 'fixed',
             top: `calc(15vh + ${offset}px)`,
             left: `calc(50vw - 220px + ${offset}px)`,
-            width: 'clamp(280px, 38vw, 440px)',
+            width: (SUB_WINDOW_SIZES[id] ?? DEFAULT_SUB_WINDOW_SIZE).width,
             zIndex: getZ(id),
           }}
-          bodyStyle={{ maxHeight: 'clamp(180px, 50vh, 400px)' }}
+          bodyStyle={{ maxHeight: (SUB_WINDOW_SIZES[id] ?? DEFAULT_SUB_WINDOW_SIZE).maxHeight }}
         >
           {getWindowContent(id)}
         </XPWindow>
@@ -395,9 +639,56 @@ const Portfolio: React.FC = () => {
           closeRequest={projectsCloseReq}
           onFocus={() => bringToFront('projects')}
           zIndex={getZ('projects')}
-          onProjectClick={openProject}
+          onProjectClick={project => void openProject(project)}
         />
       )}
+
+      {/* Notes: a file explorer over src/notes */}
+      {notesOpen && (
+        <FileExplorerWindow
+          onClose={closeNotesWindow}
+          onFocus={() => bringToFront('notes')}
+          zIndex={getZ('notes')}
+          onOpenFile={file => openNoteFile(file)}
+          path={explorerPath}
+          onPathChange={setExplorerPath}
+        />
+      )}
+
+      {/* One window per opened note — which application is decided by the
+          file's extension. Switch on `app`, never on `type`: `type` also drives
+          the icon and the Explorer's Type column, and conflating the two is how
+          documents silently end up in Notepad. */}
+      {openNotes.map((file, index) => {
+        const windowProps = {
+          key: file.path,
+          file,
+          offset: index * 22,
+          onClose: () => closeNoteFile(file),
+          onFocus: () => bringToFront(`note-${file.path}`),
+          zIndex: getZ(`note-${file.path}`),
+        };
+        switch (file.app) {
+          case 'imageviewer': return <ImageViewerWindow {...windowProps} />;
+          case 'wordpad': return <WordPadWindow {...windowProps} />;
+          case 'notepad': return <NotepadWindow {...windowProps} />;
+        }
+      })}
+
+      {privacyOpen && (
+        <PrivacyWindow
+          onClose={closePrivacyWindow}
+          onFocus={() => bringToFront('privacy')}
+          zIndex={getZ('privacy')}
+        />
+      )}
+
+      <SiteFooter
+        onOpenPrivacy={() => {
+          setPrivacyOpen(true);
+          setGlobalZOrder(prev => [...prev.filter(w => w !== 'privacy'), 'privacy']);
+        }}
+      />
     </div>
   );
 };

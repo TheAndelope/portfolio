@@ -20,8 +20,12 @@ interface XPWindowProps {
   toolbar?: React.ReactNode;
   /** When true, the content area shows a permanent XP-styled scrollbar. */
   scrollable?: boolean;
-  /** Extra styles forwarded to the scrollable content wrapper */
+  /** Extra styles forwarded to the scrollable content wrapper (non-resized state only) */
   bodyStyle?: React.CSSProperties;
+  /** Extra styles forwarded to the content wrapper in every state (padding, background, ...) */
+  contentStyle?: React.CSSProperties;
+  /** Rendered flush at the very bottom of the window body, e.g. an XP status bar */
+  footer?: React.ReactNode;
   /** Called on any mousedown inside the window (use to bring window to front) */
   onMouseDown?: () => void;
   /** Adds custom resize handles to all 8 edges/corners */
@@ -55,6 +59,8 @@ export const XPWindow: React.FC<XPWindowProps> = ({
   toolbar,
   scrollable = false,
   bodyStyle,
+  contentStyle,
+  footer,
   onMouseDown,
   resizable = false,
   icon,
@@ -174,16 +180,19 @@ export const XPWindow: React.FC<XPWindowProps> = ({
                   minHeight: 0,
                   overflowY: scrollable ? 'scroll' : 'auto',
                   boxSizing: 'border-box',
+                  ...contentStyle,
                 }
               : {
                   padding: '8px',
                   overflowY: scrollable ? 'scroll' : 'auto',
                   ...bodyStyle,
+                  ...contentStyle,
                 }
           }
         >
           {children}
         </div>
+        {footer}
       </Window>
 
       {/* Resize handles — hidden while maximized */}
