@@ -1,13 +1,18 @@
 /**
  * Visitor stats.
  *
- * The UI talks to one endpoint and degrades gracefully if it isn't there yet,
- * so the backend can be swapped in later without touching the chart:
+ * Two halves of one endpoint, implemented in `api/visitors.ts`:
  *
- *   GET /api/visitors  ->  { total, today, series: [{ date: "2026-09-19", count: 42 }, ...] }
+ *   GET  /api/visitors  ->  { total, today, series: [{ date: "2026-09-19", count: 42 }, ...] }
+ *   POST /api/visitors  ->  204, records this visit
  *
- * `series` should be one entry per day, oldest first. Until that endpoint
- * exists, the chart renders sample data and says so.
+ * `series` is one entry per day, oldest first, including days with zero visits.
+ * If the endpoint is missing or erroring, the chart falls back to a sample
+ * series and says so rather than showing a misleading zero.
+ *
+ * The read and the write are deliberately separate calls: the chart only
+ * mounts when someone opens the stats window, so counting there would count
+ * only the visitors curious about the counter.
  */
 
 export interface VisitorPoint {
@@ -25,6 +30,8 @@ export interface VisitorStats {
 }
 
 export const VISITOR_ENDPOINT = '/api/visitors';
+
+const VISIT_FLAG = 'portfolio:visit-counted';
 
 const SAMPLE_DAYS = 30;
 
@@ -85,4 +92,28 @@ export async function fetchVisitorStats(): Promise<VisitorStats> {
     // No backend wired up yet — fall back to the sample series.
     return sampleVisitorStats();
   }
+}
+
+/**
+ * Records this visit, at most once per browser session.
+ *
+ * Fire-and-forget: the response carries nothing the page needs, and a counter
+ * that is down should be invisible to the visitor. `keepalive` lets it survive
+ * a navigation that happens immediately after load.
+ *
+ * The session guard is a courtesy that saves a request on reload — the server
+ * dedupes per visitor per day regardless, so correctness does not depend on it
+ * (which matters, because sessionStorage throws in some privacy modes).
+ */
+export function recordVisit(): void {
+  try {
+    if (sessionStorage.getItem(VISIT_FLAG) !== null) return;
+    sessionStorage.setItem(VISIT_FLAG, '1');
+  } catch {
+    // Storage blocked. Fall through and let the server dedupe instead.
+  }
+
+  void fetch(VISITOR_ENDPOINT, { method: 'POST', keepalive: true }).catch(() => {
+    // Nothing to do or show — see above.
+  });
 }

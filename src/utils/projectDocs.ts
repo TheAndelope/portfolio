@@ -28,7 +28,7 @@ const markdownFiles = import.meta.glob('/src/projects/**/*.md', {
   import: 'default',
 }) as Record<string, string>;
 
-const assetFiles = import.meta.glob('/src/projects/**/*.{png,jpg,jpeg,gif,webp,svg,avif,bmp}', {
+const assetFiles = import.meta.glob('/src/projects/**/*.{png,jpg,jpeg,gif,webp,svg,avif,bmp,PNG,JPG,JPEG,GIF,WEBP,SVG,AVIF,BMP}', {
   eager: true,
   query: '?url',
   import: 'default',

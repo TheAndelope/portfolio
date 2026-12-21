@@ -43,6 +43,15 @@ export const PrivacyWindow: React.FC<PrivacyWindowProps> = ({ onClose, onFocus, 
       no cross-site tracking, and no advertising cookies.
     </Section>
 
+    <Section heading="how the counter avoids counting you twice">
+      So that a reload is not a second visit, the server hashes your IP address and browser
+      together with the current date and a secret, and keeps only that hash for 48 hours. Because
+      the date is part of the hash, the same visitor produces an unrelated value tomorrow - there
+      is nothing that can follow you from one day to the next, and your IP address is never
+      written down. If your browser sends &ldquo;Do Not Track&rdquo; or Global Privacy Control,
+      nothing is recorded at all.
+    </Section>
+
     <Section heading="third parties">
       The site is hosted on Vercel, which keeps standard server access logs. Some pages embed
       links to GitHub, LinkedIn, itch.io and similar sites; following one of those links puts you
